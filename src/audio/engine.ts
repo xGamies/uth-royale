@@ -36,6 +36,9 @@ export class AudioEngine {
   readonly stats = { sample: 0, synth: 0 };
 
   constructor(prefs: AudioPrefs) {
+    // Howler suspends its AudioContext after 30 s without a sample. We share that context with the
+    // procedural music and room tone, which Howler can't see, so it must never do that.
+    Howler.autoSuspend = false;
     // Create the Howls first: that sets up Howler's AudioContext, which we then share.
     const base = import.meta.env.BASE_URL;
     for (const spec of Object.values(SAMPLES)) {
@@ -64,6 +67,9 @@ export class AudioEngine {
     if (this.ctx.state !== 'running') await this.ctx.resume();
     if (this.unlocked) return;
     this.unlocked = true;
+    // The browser can still stop the sound (a phone call, sleep): the next tap or key brings it back.
+    document.addEventListener('pointerdown', this.resume, true);
+    document.addEventListener('keydown', this.resume, true);
     const at = this.ctx.currentTime + 0.05;
     startRoomTone(this.ctx, this.mixer.buses.ambience, at);
     const chips = () => {
@@ -74,6 +80,10 @@ export class AudioEngine {
     this.chipTimer = window.setInterval(chips, 10_000);
     if (this.musicOn) this.music.start();
   }
+
+  private readonly resume = (): void => {
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined); // retried on the next gesture
+  };
 
   setLevels(levels: Partial<MixLevels>): void {
     this.mixer.set(levels);
@@ -130,6 +140,8 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    document.removeEventListener('pointerdown', this.resume, true);
+    document.removeEventListener('keydown', this.resume, true);
     window.clearInterval(this.chipTimer);
     this.music.stop();
     void this.ctx.close();
